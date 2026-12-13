@@ -8,59 +8,43 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
-$jdkHome = Join-Path $PSScriptRoot '.jdk'
-if (-not (Test-Path -LiteralPath $jdkHome -PathType Container)) {
-    $jdkHome = $env:JAVA_HOME
+$projectJdkHome = Join-Path $PSScriptRoot '.jdk'
+$projectJdkAvailable = $false
+foreach ($javaExecutable in 'bin/java', 'bin/java.exe') {
+    if (Test-Path -LiteralPath (Join-Path $projectJdkHome $javaExecutable) -PathType Leaf) {
+        $projectJdkAvailable = $true
+        break
+    }
 }
 
-$javac = 'javac'
-$java = 'java'
-if ($jdkHome) {
-    $javac = Join-Path $jdkHome 'bin/javac'
-    $java = Join-Path $jdkHome 'bin/java'
+$windowsWrapper = Join-Path $PSScriptRoot 'gradlew.bat'
+$unixWrapper = Join-Path $PSScriptRoot 'gradlew'
+if ($IsWindows) {
+    $gradleWrapper = $windowsWrapper
+} else {
+    $gradleWrapper = $unixWrapper
 }
 
-$buildDirectory = Join-Path $PSScriptRoot 'build'
-$buildItem = New-Item -Path $buildDirectory -ItemType Directory -Force
-if ($buildItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-    throw "The build directory must be inside the project: $buildDirectory"
+if (-not (Test-Path -LiteralPath $gradleWrapper -PathType Leaf)) {
+    throw "Gradle Wrapper script not found: $gradleWrapper"
 }
 
-function Compile-JavaSources {
-    param(
-        [string] $SourceDirectory,
-        [string] $OutputDirectory,
-        [string] $Classpath
-    )
+$javaHomeWasSet = Test-Path -LiteralPath 'Env:JAVA_HOME'
+$previousJavaHome = $env:JAVA_HOME
+try {
+    if ($projectJdkAvailable) {
+        $env:JAVA_HOME = $projectJdkHome
+    }
 
-    $sources = @(
-        Get-ChildItem -LiteralPath $SourceDirectory -Filter '*.java' -File -Recurse |
-            Select-Object -ExpandProperty FullName
-    )
-
-    if (Test-Path -LiteralPath $OutputDirectory) {
-        $output = Get-Item -LiteralPath $OutputDirectory -Force
-        if ($output.Parent.FullName -ne $buildItem.FullName -or $output.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Unexpected compiler output directory: $OutputDirectory"
+    Push-Location -LiteralPath $PSScriptRoot
+    & $gradleWrapper --project-cache-dir (Join-Path $PSScriptRoot 'build/gradle-cache') --console=plain $Task
+} finally {
+    Pop-Location
+    if ($projectJdkAvailable) {
+        if ($javaHomeWasSet) {
+            $env:JAVA_HOME = $previousJavaHome
+        } else {
+            Remove-Item -LiteralPath 'Env:JAVA_HOME' -ErrorAction SilentlyContinue
         }
-        Remove-Item -LiteralPath $output.FullName -Recurse -Force
-    }
-
-    New-Item -Path $OutputDirectory -ItemType Directory | Out-Null
-    & $javac --release 25 -encoding UTF-8 -classpath $Classpath -d $OutputDirectory @sources
-}
-
-$mainClasses = Join-Path $buildDirectory 'classes'
-$testClasses = Join-Path $buildDirectory 'test-classes'
-Compile-JavaSources (Join-Path $PSScriptRoot 'src/main/java') $mainClasses $mainClasses
-
-switch ($Task) {
-    'run' {
-        & $java -classpath $mainClasses com.angellight.leagueanalytics.LeagueAnalytics
-    }
-    'test' {
-        Compile-JavaSources (Join-Path $PSScriptRoot 'src/test/java') $testClasses $mainClasses
-        $classpath = $mainClasses, $testClasses -join [IO.Path]::PathSeparator
-        & $java -classpath $classpath com.angellight.leagueanalytics.LeagueAnalyticsSmokeTest
     }
 }
