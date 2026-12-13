@@ -1,0 +1,28 @@
+# Raw Riot data and local credentials
+/riot_data/
+/.env
+/.env.*
+/secrets/
+/credentials.json
+/riot_api_key*
+/riot-api-key*
+*.key
+*.pem
+
+# Local JDK and build outputs
+/.jdk/
+/build/
+/out/
+/target/
+*.class
+
+# Collector and IDE artifacts
+__pycache__/
+*.py[cod]
+/.venv/
+/.vscode/
+/.idea/
+*.iml
+/.classpath
+/.project
+/.settings/
