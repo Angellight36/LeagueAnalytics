@@ -9,6 +9,7 @@
 
 ## Code and verification
 
+- Use LF line endings for text files on Windows, Linux, and macOS. Git enforces this through `.gitattributes`.
 - Give public classes short Javadocs describing their responsibility. Document methods when their public contract, state changes, or lifecycle need explanation.
 - Add focused tests for meaningful behavior and likely regressions. Run `.\project.ps1 test` to verify the project and `.\project.ps1 run` when changing startup behavior.
 - Keep the root TODO list short and aligned with significant open work. Use clickable absolute filesystem links when referring to workspace files in chat.
