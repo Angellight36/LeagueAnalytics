@@ -42,6 +42,8 @@ public final class MatchArchiveLoader {
             int successfullyLoadedMatches,
             int abortedMatches,
             int totalParticipants,
+            int persistentPlayers,
+            int botParticipants,
             List<RejectedFile> rejectedFiles,
             Duration elapsed) {
 
@@ -96,6 +98,7 @@ public final class MatchArchiveLoader {
         int successfullyLoadedMatches = 0;
         int abortedMatches = 0;
         int totalParticipants = 0;
+        int botParticipants = 0;
 
         for (Path matchFile : matchFiles) {
             ParsedMatch parsedMatch;
@@ -128,6 +131,9 @@ public final class MatchArchiveLoader {
 
             successfullyLoadedMatches++;
             totalParticipants += parsedMatch.participants().size();
+            botParticipants += (int) parsedMatch.participants().stream()
+                    .filter(participant -> participant.puuid().equals("BOT"))
+                    .count();
             if (isAborted(match.endOfGameResult())) {
                 abortedMatches++;
             }
@@ -138,6 +144,8 @@ public final class MatchArchiveLoader {
                 successfullyLoadedMatches,
                 abortedMatches,
                 totalParticipants,
+                dataset.players().size(),
+                botParticipants,
                 rejectedFiles,
                 Duration.ofNanos(System.nanoTime() - startTime));
     }

@@ -41,7 +41,9 @@ final class ObjectInspector {
     // Only these domain types and accessor names may execute during an inspection.
     private static final Map<Class<?>, Set<String>> DOMAIN_ACCESSORS = Map.ofEntries(
             Map.entry(MatchDataset.class, Set.of("players", "matches")),
-            Map.entry(Player.class, Set.of("puuid", "latestGameName", "latestTagline", "participants")),
+            Map.entry(Player.class, Set.of(
+                    "puuid", "identityType", "isPersistent", "identityId", "localMatchId",
+                    "localParticipantId", "latestGameName", "latestTagline", "participants")),
             Map.entry(Match.class, Set.of(
                     "matchId", "gameId", "gameCreationTimestamp", "gameStartTimestamp", "gameEndTimestamp",
                     "gameDuration", "gameVersion", "gameMode", "gameType", "endOfGameResult", "mapId",
@@ -390,6 +392,12 @@ final class ObjectInspector {
             return new DomainReference(definition.id() + "/" + definition.gameVersion().versionNumber(), prefix + path);
         }
         if (value instanceof Player player) {
+            if (!player.isPersistent()) {
+                String matchId = player.localMatchId().orElseThrow();
+                int participantId = player.localParticipantId().orElseThrow();
+                String url = prefix + "/bot-identities/" + encodePathSegment(matchId) + "/" + participantId;
+                return new DomainReference(player.identityId(), url);
+            }
             return new DomainReference(player.puuid(), prefix + "/players/" + encodePathSegment(player.puuid()));
         }
         if (value instanceof Match match) {

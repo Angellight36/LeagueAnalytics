@@ -134,6 +134,19 @@ final class ExplorerController {
                     "/players",
                     searchTerm);
         }
+        if (path.size() == 3 && path.getFirst().equals("bot-identities")) {
+            Match match = matchDataset.findMatch(path.get(1))
+                    .orElseThrow(() -> new ExplorerRequestException(404, "Match was not found."));
+            int participantId = parseParticipantId(path.get(2));
+            Player player = match.findParticipant(participantId)
+                    .map(Participant::player)
+                    .filter(identity -> !identity.isPersistent())
+                    .orElseThrow(() -> new ExplorerRequestException(404, "BOT identity was not found."));
+            return new ExplorerPage(
+                    "BOT identity", "player", player,
+                    "/bot-identities/" + encode(path.get(1)) + "/" + participantId,
+                    Optional.empty());
+        }
         if (path.size() == 2 && path.getFirst().equals("players")) {
             Player player = matchDataset.findPlayer(path.get(1))
                     .orElseThrow(() -> new ExplorerRequestException(404, "Player was not found."));
@@ -259,7 +272,7 @@ final class ExplorerController {
         return ObjectInspector.encodePathSegment(value);
     }
 
-    private record DatasetOverview(
+    record DatasetOverview(
             Collection<Player> players,
             Collection<Match> matches,
             DataDragonDataset dataDragon) {

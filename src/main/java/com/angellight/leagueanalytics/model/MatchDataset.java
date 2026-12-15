@@ -140,8 +140,8 @@ public final class MatchDataset {
      * resolved by complete match ID, then participant ID. This keeps the result independent of
      * file and participant iteration order.</p>
      *
-     * <p>Distinct participant IDs may share a PUUID within one match. Riot uses the literal PUUID
-     * {@code BOT} for multiple bot participants in some matches.</p>
+     * <p>Participants with Riot's literal {@code BOT} PUUID receive match-local identities; every
+     * other PUUID resolves through the persistent-player map.</p>
      *
      * @throws IllegalArgumentException if the match does not exist or the participant ID is
      *         invalid or already registered in the match
@@ -167,10 +167,17 @@ public final class MatchDataset {
         if (match.hasParticipantId(participantId)) {
             throw new IllegalArgumentException("Participant ID is already registered in this match.");
         }
-        Player player = playersByPuuid.get(puuid);
-        boolean newPlayer = player == null;
-        if (newPlayer) {
-            player = new Player(puuid);
+        boolean botParticipant = puuid.equals("BOT");
+        Player player;
+        boolean newPlayer = false;
+        if (botParticipant) {
+            player = Player.forBotParticipant(puuid, matchId, participantId);
+        } else {
+            player = playersByPuuid.get(puuid);
+            newPlayer = player == null;
+            if (newPlayer) {
+                player = new Player(puuid);
+            }
         }
 
         Participant participant = new Participant(player, match, participantId, gameName, tagline, statistics);
@@ -192,7 +199,8 @@ public final class MatchDataset {
     }
 
     /**
-     * Returns an unmodifiable live view of the canonical players in this dataset.
+     * Returns an unmodifiable live view of persistent PUUID-canonical players; match-local BOT
+     * identities are reachable from their participants and are not included.
      *
      * <p>The view reflects later registrations and is not independently thread-safe.</p>
      */

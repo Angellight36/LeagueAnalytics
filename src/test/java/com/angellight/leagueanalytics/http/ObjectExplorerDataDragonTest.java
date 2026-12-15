@@ -87,6 +87,26 @@ class ObjectExplorerDataDragonTest {
                     .path("object");
             assertTrue(containsReference(member(version, "itemDefinitions"), "3031/15.20.1"));
 
+            String itemDefinitionHtml = get(client, server.baseUri(), "/items/3031/definitions/15.20.1").body();
+            assertTrue(itemDefinitionHtml.contains("Infinity Edge"));
+            assertFalse(itemDefinitionHtml.contains("<rarityLegendary>"));
+            assertTrue(itemDefinitionHtml.contains("No entries"));
+            assertTrue(itemDefinitionHtml.contains(
+                    "<a href=\"/datadragon/versions/15.20.1\">15.20.1</a>"));
+            assertEquals(2, occurrences(itemDefinitionHtml,
+                    "<li><a href=\"/items/1001/definitions/15.20.1\">Boots</a>"));
+            assertTrue(itemDefinitionHtml.contains("<span><strong>Ancient</strong> power</span>"));
+            assertTrue(itemDefinitionHtml.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+            assertFalse(itemDefinitionHtml.contains("<script>"));
+
+            String versionHtml = get(client, server.baseUri(),
+                    "/datadragon/versions/15.20.1?pageSize=1").body();
+            assertTrue(versionHtml.contains("Champions in 15.20.1"));
+            assertTrue(versionHtml.contains("Items in 15.20.1"));
+            assertTrue(versionHtml.contains("Runes in 15.20.1"));
+            assertTrue(versionHtml.contains("href=\"/items/1001/definitions/15.20.1\""));
+            assertTrue(versionHtml.contains("/datadragon/versions/15.20.1?pageSize=1&amp;page=2"));
+
             JsonNode champion = getJson(client, server.baseUri(), "/api/champions/266").path("object");
             JsonNode championDefinitions = member(champion, "definitions");
             assertEquals(2, championDefinitions.path("size").intValue());
@@ -247,8 +267,8 @@ class ObjectExplorerDataDragonTest {
 
     private static ItemDefinition.Attributes itemAttributes(String name, Optional<List<Integer>> components) {
         return new ItemDefinition.Attributes(
-                Optional.of(name),
-                Optional.of("description"),
+                Optional.of("<rarityLegendary>" + name + "</rarityLegendary>"),
+                Optional.of("<mainText><b>Ancient</b> power</mainText><script>alert(1)</script>"),
                 Optional.of(new ItemDefinition.GoldPricing(
                         OptionalLong.of(0), OptionalLong.of(0), OptionalLong.of(0), Optional.of(false))),
                 Optional.of(Map.of("bonus", BigDecimal.ZERO)),
@@ -287,6 +307,16 @@ class ObjectExplorerDataDragonTest {
             }
         }
         return false;
+    }
+
+    private static int occurrences(String value, String target) {
+        int count = 0;
+        int index = 0;
+        while ((index = value.indexOf(target, index)) >= 0) {
+            count++;
+            index += target.length();
+        }
+        return count;
     }
 
     private static JsonNode member(JsonNode objectNode, String name) {

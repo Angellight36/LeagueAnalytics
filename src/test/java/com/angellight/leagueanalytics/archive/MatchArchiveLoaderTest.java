@@ -28,6 +28,8 @@ import com.angellight.leagueanalytics.model.ItemDefinition;
 import com.angellight.leagueanalytics.model.RuneDefinition;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,6 +54,8 @@ public final class MatchArchiveLoaderTest {
         assertEquals(1, report.completedMatches());
         assertEquals(0, report.abortedMatches());
         assertEquals(1, report.totalParticipants());
+        assertEquals(1, report.persistentPlayers());
+        assertEquals(0, report.botParticipants());
         assertTrue(report.rejectedFiles().isEmpty());
         assertEquals(123456L, match.gameId());
         assertEquals(Optional.of(Instant.ofEpochMilli(startTime - 1_000)), match.gameCreationTimestamp());
@@ -261,10 +265,16 @@ public final class MatchArchiveLoaderTest {
 
         assertEquals(1, report.successfullyLoadedMatches());
         assertEquals(2, report.totalParticipants());
-        assertSame(higherId.player(), lowerId.player());
+        assertEquals(0, report.persistentPlayers());
+        assertEquals(2, report.botParticipants());
+        assertNotSame(higherId.player(), lowerId.player());
+        assertFalse(higherId.player().isPersistent());
+        assertFalse(lowerId.player().isPersistent());
+        assertEquals("BOT", higherId.player().puuid());
+        assertTrue(dataset.findPlayer("BOT").isEmpty());
         assertEquals(Optional.of("Ziggs bot"), higherId.gameName());
         assertEquals(Optional.of("Caitlyn bot"), lowerId.gameName());
-        assertEquals(Optional.of("Ziggs bot"), higherId.player().latestGameName());
+        assertTrue(higherId.player().latestGameName().isEmpty());
     }
 
     @Test

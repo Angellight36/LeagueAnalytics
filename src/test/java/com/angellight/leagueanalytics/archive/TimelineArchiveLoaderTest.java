@@ -121,6 +121,58 @@ class TimelineArchiveLoaderTest {
     }
 
     @Test
+    void resolvesDuplicateBotPuuidsToTheirMatchLocalParticipants(@TempDir Path archiveDirectory) throws IOException {
+        MatchDataset dataset = new MatchDataset();
+        Match.Metadata metadata = new Match.Metadata(
+                321L, Optional.empty(), Optional.empty(), Optional.empty(), Duration.ofMinutes(1),
+                "15.1.1", "CLASSIC", "MATCHED_GAME", "GameComplete", 11, 420, "NA1", "");
+        Match match = dataset.registerMatch("NA1_bots", metadata);
+        Participant first = dataset.registerParticipant(
+                match.matchId(), 6, "BOT", "Bot", "BOT", simpleStatistics());
+        Participant second = dataset.registerParticipant(
+                match.matchId(), 10, "BOT", "Bot", "BOT", simpleStatistics());
+        writeTimeline(archiveDirectory, "bots.json.gz", """
+                {
+                  "metadata": {"matchId":"NA1_bots", "participants":["BOT", "BOT"]},
+                  "info": {
+                    "gameId":321, "frameInterval":60000, "endOfGameResult":"GameComplete",
+                    "participants":[
+                      {"participantId":6,"puuid":"BOT"},
+                      {"participantId":10,"puuid":"BOT"}
+                    ],
+                    "frames":[{
+                      "timestamp":0,
+                      "participantFrames":{
+                        "6":{"participantId":6,"currentGold":0},
+                        "10":{"participantId":10,"currentGold":0}
+                      },
+                      "events":[
+                        {"type":"LEVEL_UP","timestamp":0,"participantId":6},
+                        {"type":"LEVEL_UP","timestamp":0,"participantId":10}
+                      ]
+                    }]
+                  }
+                }
+                """);
+
+        LoadReport report = new TimelineArchiveLoader().load(archiveDirectory, dataset);
+        MatchTimeline timeline = match.timeline().orElseThrow();
+
+        assertEquals(1, report.successfullyLoadedTimelines());
+        assertTrue(report.unresolvedParticipantReferences().isEmpty());
+        assertSame(first, timeline.findParticipant(6).orElseThrow());
+        assertSame(second, timeline.findParticipant(10).orElseThrow());
+        assertEquals("BOT", timeline.findParticipant(6).orElseThrow().player().puuid());
+        assertEquals("BOT", timeline.findParticipant(10).orElseThrow().player().puuid());
+        assertSame(first, timeline.frames().getFirst().findParticipantFrame(6).orElseThrow().participant());
+        assertSame(second, timeline.frames().getFirst().findParticipantFrame(10).orElseThrow().participant());
+        assertSame(first, timeline.frames().getFirst().events().orElseThrow().getFirst()
+                .participantReferences().getFirst().participant().orElseThrow());
+        assertSame(second, timeline.frames().getFirst().events().orElseThrow().get(1)
+                .participantReferences().getFirst().participant().orElseThrow());
+    }
+
+    @Test
     void rejectsMalformedAndRelationshipMismatchedTimelinesWithoutAttachingThem(@TempDir Path archiveDirectory)
             throws IOException {
         MatchDataset dataset = datasetWithMatch("NA1_203", 123L, "GameComplete", true);

@@ -238,7 +238,8 @@ public final class LeagueAnalytics {
         System.out.println("Successfully loaded matches: " + report.successfullyLoadedMatches());
         System.out.println("Completed matches: " + report.completedMatches());
         System.out.println("Aborted matches: " + report.abortedMatches());
-        System.out.println("Unique players: " + dataset.players().size());
+        System.out.println("Persistent players: " + report.persistentPlayers());
+        System.out.println("BOT participants: " + report.botParticipants());
         System.out.println("Total participants: " + report.totalParticipants());
         printDefinitionLinkSummary(dataset);
         System.out.println("Rejected files: " + report.rejectedFiles().size());

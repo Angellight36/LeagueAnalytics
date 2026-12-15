@@ -9,11 +9,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 
 import org.junit.jupiter.api.Test;
 
+import com.angellight.leagueanalytics.model.DataDragonDataset;
 import com.angellight.leagueanalytics.model.Match;
 import com.angellight.leagueanalytics.model.MatchDataset;
 import com.angellight.leagueanalytics.model.Participant;
@@ -87,6 +89,121 @@ public final class ObjectExplorerServerTest {
     }
 
     @Test
+    void exposesDistinctNavigableReferencesForMatchLocalBotIdentities() throws Exception {
+        MatchDataset dataset = new MatchDataset();
+        dataset.registerMatch("NA1_bot_a", metadata(100L, 420));
+        dataset.registerMatch("NA1_bot_b", metadata(200L, 420));
+        register(dataset, "NA1_bot_a", 3, "BOT", "Same bot name", "BOT");
+        register(dataset, "NA1_bot_a", 4, "BOT", "Same bot name", "BOT");
+        register(dataset, "NA1_bot_b", 3, "BOT", "Same bot name", "BOT");
+
+        try (ObjectExplorerServer server = new ObjectExplorerServer(dataset, 0)) {
+            server.start();
+            HttpClient client = HttpClient.newHttpClient();
+            JsonNode firstBotParticipant = getJson(client, server.baseUri(),
+                    "/api/matches/NA1_bot_a/participants/3").path("object");
+            JsonNode secondBotParticipant = getJson(client, server.baseUri(),
+                    "/api/matches/NA1_bot_a/participants/4").path("object");
+            JsonNode otherMatchBotParticipant = getJson(client, server.baseUri(),
+                    "/api/matches/NA1_bot_b/participants/3").path("object");
+            JsonNode firstPlayerReference = member(firstBotParticipant, "player");
+            JsonNode secondPlayerReference = member(secondBotParticipant, "player");
+            JsonNode otherMatchPlayerReference = member(otherMatchBotParticipant, "player");
+            String firstUrl = firstPlayerReference.path("url").stringValue();
+            String secondUrl = secondPlayerReference.path("url").stringValue();
+            String otherMatchUrl = otherMatchPlayerReference.path("url").stringValue();
+
+            assertEquals("BOT@NA1_bot_a/3", firstPlayerReference.path("id").stringValue());
+            assertFalse(firstUrl.equals(secondUrl));
+            assertFalse(firstUrl.equals(otherMatchUrl));
+            assertFalse(secondUrl.equals(otherMatchUrl));
+            assertEquals("/api/bot-identities/NA1_bot_a/3", firstUrl);
+            assertEquals("/api/bot-identities/NA1_bot_a/4", secondUrl);
+            assertEquals("/api/bot-identities/NA1_bot_b/3", otherMatchUrl);
+
+            for (String botUrl : List.of(firstUrl, secondUrl, otherMatchUrl)) {
+                JsonNode botIdentity = getJson(client, server.baseUri(), botUrl).path("object");
+                assertEquals("BOT", member(botIdentity, "puuid").path("value").stringValue());
+                assertEquals("MATCH_LOCAL", member(botIdentity, "identityType").path("value").stringValue());
+                assertFalse(member(botIdentity, "isPersistent").path("value").booleanValue());
+                assertEquals(1, member(botIdentity, "participants").path("size").intValue());
+            }
+            assertEquals(404, get(client, server.baseUri(), "/api/players/BOT").statusCode());
+            assertEquals(0, getJson(client, server.baseUri(), "/api/players")
+                    .path("object").path("size").intValue());
+
+            String botHtml = get(client, server.baseUri(), "/bot-identities/NA1_bot_a/3").body();
+            assertTrue(botHtml.contains("BOT participant #3"));
+            assertTrue(botHtml.contains("NA1_bot_a"));
+            assertTrue(botHtml.contains("Participant ID"));
+        }
+    }
+
+    @Test
+    void rendersAbortedMatchesAndMissingValuesWithoutInventingMetadata() throws Exception {
+        MatchDataset dataset = new MatchDataset();
+        Match.Metadata aborted = new Match.Metadata(
+                0L, Optional.empty(), Optional.empty(), Optional.empty(), Duration.ZERO,
+                "", "", "", "Abort_Unexpected", 0, 0, "", "");
+        dataset.registerMatch("NA1_aborted_ui", aborted);
+
+        try (ObjectExplorerServer server = new ObjectExplorerServer(dataset, 0)) {
+            server.start();
+            HttpResponse<String> response = get(
+                    HttpClient.newHttpClient(), server.baseUri(), "/matches/NA1_aborted_ui");
+
+            assertEquals(200, response.statusCode());
+            assertTrue(response.body().contains("<title>NA1_aborted_ui · LeagueAnalytics</title>"));
+            assertFalse(response.body().contains("<title> · NA1_aborted_ui"));
+            assertTrue(response.body().contains("Date not recorded"));
+            assertTrue(response.body().contains("0s"));
+            assertTrue(response.body().contains("Empty string"));
+            assertTrue(response.body().contains("Abort_Unexpected"));
+            assertTrue(response.body().contains("This match has no participant records."));
+        }
+    }
+
+    @Test
+    void preservesZeroTeamIdInMatchAndParticipantViews() throws Exception {
+        MatchDataset dataset = new MatchDataset();
+        dataset.registerMatch("NA1_zero_team", metadata(300L, 420));
+        Participant.Statistics statistics = new Participant.Statistics(
+                266, "Aatrox", 18, 0, OptionalInt.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.of(false), OptionalInt.empty(),
+                1, 2, 3, 4_000, 3_000, OptionalInt.empty(), 0, List.of(0, 0, 0, 0, 0, 0, 0));
+        dataset.registerParticipant("NA1_zero_team", 1, "zero-team-puuid", "Player", "TAG", statistics);
+
+        try (ObjectExplorerServer server = new ObjectExplorerServer(dataset, 0)) {
+            server.start();
+            HttpClient client = HttpClient.newHttpClient();
+            String matchHtml = get(client, server.baseUri(), "/matches/NA1_zero_team").body();
+            String participantHtml = get(client, server.baseUri(),
+                    "/matches/NA1_zero_team/participants/1").body();
+
+            assertTrue(matchHtml.contains("Team 0"));
+            assertTrue(participantHtml.contains("<dt>Team</dt><dd>0</dd>"));
+            assertTrue(participantHtml.contains("Not recorded"));
+        }
+    }
+
+    @Test
+    void keepsGenericInspectorAsTheFallbackForUnsupportedPageValues() {
+        MatchDataset dataset = createDataset();
+        DataDragonDataset dataDragon = new DataDragonDataset();
+        InspectionContext context = new InspectionContext(1, 25, "/fallback", false);
+        ExplorerPage page = new ExplorerPage("Raw value", "fallback", "fallback-data",
+                "/fallback", Optional.empty());
+        Map<String, Object> inspection = new ObjectInspector().inspectRoot("Raw value", "fallback-data", context);
+
+        String html = new HtmlPageRenderer().render(page, inspection, dataset, dataDragon, context);
+
+        assertTrue(html.contains("Object inspector"));
+        assertTrue(html.contains("fallback-data"));
+        assertTrue(html.contains("Raw JSON"));
+        assertFalse(html.contains("Detailed object inspector"));
+    }
+
+    @Test
     void escapesHtmlEncodesIdentifiersAndSearchesHistoricalRiotIds() throws Exception {
         MatchDataset dataset = createDataset();
         try (ObjectExplorerServer server = new ObjectExplorerServer(dataset, 0)) {
@@ -113,7 +230,8 @@ public final class ObjectExplorerServerTest {
                     server.baseUri(),
                     "/players?q=" + encodeQuery("angellight &one"));
             assertEquals(200, puuidSearch.statusCode());
-            assertTrue(puuidSearch.body().contains("Size: 1"));
+            assertTrue(puuidSearch.body().contains("Angellight36#DARK"));
+            assertFalse(puuidSearch.body().contains("HASHBROWN#4840"));
         }
     }
 
@@ -140,8 +258,11 @@ public final class ObjectExplorerServerTest {
                     client,
                     server.baseUri(),
                     "/matches/" + MATCH_ONE + "/participants/1");
-            assertTrue(html.body().contains("championId"));
-            assertTrue(html.body().contains("goldEarned"));
+            assertTrue(html.body().contains("Gold earned"));
+            assertTrue(html.body().contains("9,500"));
+            assertTrue(html.body().contains("Champion level"));
+            assertTrue(html.body().contains("Detailed object inspector"));
+            assertTrue(html.body().contains("/api/matches/" + MATCH_ONE + "/participants/1"));
         }
     }
 
@@ -173,6 +294,12 @@ public final class ObjectExplorerServerTest {
             assertEquals(404, get(client, server.baseUri(), "/matches/" + MATCH_ONE + "/participants/99").statusCode());
             assertEquals(400, get(client, server.baseUri(), "/matches/" + MATCH_ONE + "/participants/nope").statusCode());
             assertEquals(405, post(client, server.baseUri(), "/api/players").statusCode());
+
+            String playerHistoryPath = "/players/" + encodePath(ANGELLIGHT_PUUID) + "?page=1&pageSize=1";
+            HttpResponse<String> playerHistory = get(client, server.baseUri(), playerHistoryPath);
+            assertEquals(200, playerHistory.statusCode());
+            assertTrue(playerHistory.body().contains("Next →"));
+            assertTrue(playerHistory.body().contains("page=2"));
         }
     }
 

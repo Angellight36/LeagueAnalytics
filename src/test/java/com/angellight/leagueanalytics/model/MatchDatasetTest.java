@@ -10,6 +10,8 @@ import java.util.OptionalInt;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -107,6 +109,8 @@ public final class MatchDatasetTest {
                 "EUW1_200", 4, "player-puuid", "LatestName", "NEW");
 
         assertSame(first.player(), second.player());
+        assertEquals(Player.IdentityType.PERSISTENT, first.player().identityType());
+        assertTrue(first.player().isPersistent());
         assertSame(first.player(), dataset.findPlayer("player-puuid").orElseThrow());
         assertSame(firstMatch, first.match());
         assertSame(secondMatch, second.match());
@@ -144,20 +148,51 @@ public final class MatchDatasetTest {
     }
 
     @Test
-    void oneCanonicalPuuidMayHaveMultipleParticipantsInOneMatch() {
+    void botPuuidGetsDistinctMatchLocalIdentitiesWithinAndAcrossMatches() {
         MatchDataset dataset = new MatchDataset();
         Match match = registerMatch(dataset, "NA1_bots");
+        Match otherMatch = registerMatch(dataset, "EUW1_bots");
 
         Participant higherParticipantId = registerParticipant(dataset,
                 "NA1_bots", 10, "BOT", "Ziggs bot", "BOT");
         Participant lowerParticipantId = registerParticipant(dataset,
                 "NA1_bots", 6, "BOT", "Caitlyn bot", "BOT");
+        Participant otherMatchBot = registerParticipant(dataset,
+                "EUW1_bots", 10, "BOT", "Ziggs bot", "BOT");
 
-        assertSame(higherParticipantId.player(), lowerParticipantId.player());
+        assertFalse(higherParticipantId.player().isPersistent());
+        assertEquals(Player.IdentityType.MATCH_LOCAL, higherParticipantId.player().identityType());
+        assertEquals("BOT", higherParticipantId.player().puuid());
+        assertEquals(Optional.of("NA1_bots"), higherParticipantId.player().localMatchId());
+        assertEquals(OptionalInt.of(10), higherParticipantId.player().localParticipantId());
+        assertFalse(lowerParticipantId.player().isPersistent());
+        assertFalse(otherMatchBot.player().isPersistent());
+        assertNotSame(higherParticipantId.player(), lowerParticipantId.player());
+        assertNotSame(higherParticipantId.player(), otherMatchBot.player());
+        assertNotSame(lowerParticipantId.player(), otherMatchBot.player());
         assertEquals(2, match.participants().size());
         assertSame(higherParticipantId, match.findParticipant(10).orElseThrow());
         assertSame(lowerParticipantId, match.findParticipant(6).orElseThrow());
-        assertEquals(Optional.of("Ziggs bot"), higherParticipantId.player().latestGameName());
+        assertSame(otherMatchBot, otherMatch.findParticipant(10).orElseThrow());
+        assertTrue(higherParticipantId.player().participants().contains(higherParticipantId));
+        assertFalse(higherParticipantId.player().participants().contains(lowerParticipantId));
+        assertFalse(higherParticipantId.player().participants().contains(otherMatchBot));
+        assertEquals(0, dataset.players().size());
+        assertTrue(dataset.findPlayer("BOT").isEmpty());
+        assertTrue(higherParticipantId.player().latestGameName().isEmpty());
+    }
+
+    @Test
+    void displayNameDoesNotDetermineWhetherAnIdentityIsPersistent() {
+        MatchDataset dataset = new MatchDataset();
+        registerMatch(dataset, "NA1_display_name");
+
+        Participant participant = registerParticipant(dataset,
+                "NA1_display_name", 1, "real-puuid", "Ziggs bot", "BOT");
+
+        assertTrue(participant.player().isPersistent());
+        assertSame(participant.player(), dataset.findPlayer("real-puuid").orElseThrow());
+        assertTrue(dataset.findPlayer("BOT").isEmpty());
     }
 
     @Test

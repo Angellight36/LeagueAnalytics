@@ -39,7 +39,8 @@ public final class LeagueAnalyticsSmokeTest {
         assertTrue(summary.contains("Successfully loaded matches: 0"));
         assertTrue(summary.contains("Completed matches: 0"));
         assertTrue(summary.contains("Aborted matches: 0"));
-        assertTrue(summary.contains("Unique players: 0"));
+        assertTrue(summary.contains("Persistent players: 0"));
+        assertTrue(summary.contains("BOT participants: 0"));
         assertTrue(summary.contains("Total participants: 0"));
         assertTrue(summary.contains("Rejected files: 0"));
         assertTrue(summary.contains("Total loading time: "));

@@ -45,7 +45,7 @@ For a different archive, pass its path first and the Riot ID second:
 
 Player summaries include all recorded participations for queue and champion counts, K/D/A, and gold totals. Win/loss and win rate use only completed CLASSIC, ARAM, URF, and SWIFTPLAY records with a team ID, no placement, and a recorded win value. Arena placements, aborted records, and other inapplicable records are listed separately. If a PUUID is reused for multiple participant rows in one match, the application reports that identity ambiguity and skips its aggregate summary.
 
-The Java loader explicitly maps shared match metadata and participant attributes from Riot's match JSON. It loads timelines separately and attaches each valid timeline to its already registered match.
+The Java loader explicitly maps shared match metadata and participant attributes from Riot's match JSON. Persistent players are canonicalized by PUUID. Riot's literal `BOT` PUUID is preserved on each participant but receives a match-local identity scoped by match ID and participant ID, so bot participations do not form cross-match player relationships or appear in persistent-player summaries. The loader reports persistent player counts separately from BOT participation counts. It loads timelines separately and attaches each valid timeline to its already registered match.
 
 ## Data Dragon archive
 
@@ -79,9 +79,13 @@ Use `Ctrl+C` to stop it. A different archive and port can be selected explicitly
 .\project.ps1 server -ArchiveDirectory "C:\path\to\match archive" -Port 8081
 ```
 
-HTML routes include `/`, `/players`, `/players/{puuid}`, `/matches`, `/matches/{matchId}`, `/matches/{matchId}/participants/{participantId}`, `/matches/{matchId}/timeline`, `/matches/{matchId}/timeline/frames/{index}`, `/datadragon`, `/datadragon/versions/{version}`, `/champions/{id}`, `/champions/{id}/definitions/{version}`, `/items/{id}`, `/items/{id}/definitions/{version}`, `/runes/{id}`, and `/runes/{id}/definitions/{version}`. The `/champions`, `/items`, `/runes`, and `/datadragon/versions` routes list their respective collections. The explorer links canonical identities, version-specific definitions, timeline frames, participant snapshots, and same-version item recipes without recursively serializing domain objects. Search the player directory with `?q=` using a Riot ID or PUUID. Collections accept `?page=` and `?pageSize=`; the default page size is 25 and the maximum is 100. Equivalent read-only JSON routes use the same paths under `/api/`.
+HTML routes include `/`, `/players`, `/players/{puuid}`, `/bot-identities/{matchId}/{participantId}`, `/matches`, `/matches/{matchId}`, `/matches/{matchId}/participants/{participantId}`, `/matches/{matchId}/timeline`, `/matches/{matchId}/timeline/frames/{index}`, `/datadragon`, `/datadragon/versions/{version}`, `/champions/{id}`, `/champions/{id}/definitions/{version}`, `/items/{id}`, `/items/{id}/definitions/{version}`, `/runes/{id}`, and `/runes/{id}/definitions/{version}`. The `/champions`, `/items`, `/runes`, and `/datadragon/versions` routes list their respective collections. Bot identity routes are scoped by match and participant ID; the persistent player directory excludes them. The explorer links canonical identities, version-specific definitions, timeline frames, participant snapshots, and same-version item recipes without recursively serializing domain objects. Search the player directory with `?q=` using a Riot ID or PUUID. Collections accept `?page=` and `?pageSize=`; the default page size is 25 and the maximum is 100. Equivalent read-only JSON routes use the same paths under `/api/`.
 
 The explorer keeps the loaded `MatchDataset` for its lifetime. It renders relationships as links to canonical domain objects, inspects only public zero-argument accessors on the recognized model classes and record components, and treats unrecognized JVM values as opaque. It binds to the loopback address and exposes no mutation route.
+
+Dedicated HTML pages present players, matches, participants, timelines, and Data Dragon identities and definitions with readable labels, breadcrumbs, and named references. Match participants are grouped by recorded team or subteam, which lets Arena placement results remain distinct from wins and losses. Player histories and timeline frames are paginated. Data Dragon version pages list their exact champion, item, and rune definitions; item recipe links stay on that definition's version and preserve repeated components. The display follows the browser's light or dark theme preference, and the detailed inspector remains available in a collapsed section on each dedicated page. The JSON API uses the same canonical routes and object relationships as before.
+
+Data Dragon descriptions retain a small allowlist of formatting tags; source attributes and unsupported markup are escaped. The explorer does not load external assets or services. The current local archive contains compressed JSON but no champion, item, or rune image assets, so pages remain complete without icons.
 
 ```text
 src/main/java/           Application sources
@@ -103,6 +107,6 @@ riot_data/
 
 ## Riot archive
 
-Match and timeline files contain the original Riot API JSON responses compressed with GZIP. The archive is shared across tracked accounts. Match IDs identify and deduplicate matches, and PUUIDs identify players. Keep the raw archive as the source of truth so any future derived data, indexes, and caches can be rebuilt.
+Match and timeline files contain the original Riot API JSON responses compressed with GZIP. The archive is shared across tracked accounts. Match IDs identify and deduplicate matches, and PUUIDs identify persistent players; the literal `BOT` PUUID is scoped to each match participation. Keep the raw archive as the source of truth so any future derived data, indexes, and caches can be rebuilt.
 
 Jackson Databind 3.3.0 is the only application runtime dependency. JUnit Jupiter is used for tests only. VS Code imports the Gradle project and dependencies through the Wrapper. Git ignores the archive, the local JDK, build output, and common credential files. The existing Python collector reads `RIOT_API_KEY` from its environment or prompts for it. The Java build and tests run without an API key or the archive.
