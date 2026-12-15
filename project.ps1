@@ -1,8 +1,14 @@
 #Requires -Version 7.4
 
 param(
-    [ValidateSet('build', 'run', 'test')]
-    [string] $Task = 'build'
+    [ValidateSet('build', 'run', 'test', 'server')]
+    [string] $Task = 'build',
+    [ValidateRange(0, 65535)]
+    [int] $Port = 8080,
+    [Alias('Archive')]
+    [string] $ArchiveDirectory,
+    [Alias('Timelines')]
+    [string] $TimelineDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,15 +37,57 @@ if (-not (Test-Path -LiteralPath $gradleWrapper -PathType Leaf)) {
 
 $javaHomeWasSet = Test-Path -LiteralPath 'Env:JAVA_HOME'
 $previousJavaHome = $env:JAVA_HOME
+$previousNativeArgumentPassing = $PSNativeCommandArgumentPassing
+
+if ($Task -eq 'server' -and -not $projectJdkAvailable) {
+    throw "The project JDK was not found under '$projectJdkHome'. Install Java 25 there before starting the server."
+}
+
+if ($Task -ne 'server' -and ($PSBoundParameters.ContainsKey('Port') -or $PSBoundParameters.ContainsKey('ArchiveDirectory') -or $PSBoundParameters.ContainsKey('TimelineDirectory'))) {
+    throw 'The -Port, -ArchiveDirectory, and -TimelineDirectory parameters are only available with the server task.'
+}
+
+$locationPushed = $false
 try {
     if ($projectJdkAvailable) {
         $env:JAVA_HOME = $projectJdkHome
     }
 
+    $gradleTaskArguments = @($Task)
+    if ($Task -eq 'server') {
+        $applicationArguments = @('server')
+        if ($PSBoundParameters.ContainsKey('ArchiveDirectory')) {
+            if ([string]::IsNullOrWhiteSpace($ArchiveDirectory)) {
+                throw 'The -ArchiveDirectory value cannot be empty.'
+            }
+            $escapedArchiveDirectory = $ArchiveDirectory.Replace("'", "\'")
+            $quotedArchiveDirectory = "'" + $escapedArchiveDirectory + "'"
+            $applicationArguments += @('--archive', $quotedArchiveDirectory)
+        }
+        if ($PSBoundParameters.ContainsKey('TimelineDirectory')) {
+            if ([string]::IsNullOrWhiteSpace($TimelineDirectory)) {
+                throw 'The -TimelineDirectory value cannot be empty.'
+            }
+            $escapedTimelineDirectory = $TimelineDirectory.Replace("'", "\'")
+            $quotedTimelineDirectory = "'" + $escapedTimelineDirectory + "'"
+            $applicationArguments += @('--timelines', $quotedTimelineDirectory)
+        }
+        $applicationArguments += @('--port', $Port.ToString([Globalization.CultureInfo]::InvariantCulture))
+        $gradleRunArguments = '--args=' + ($applicationArguments -join ' ')
+        $gradleTaskArguments = @('run', $gradleRunArguments)
+    }
+
     Push-Location -LiteralPath $PSScriptRoot
-    & $gradleWrapper --project-cache-dir (Join-Path $PSScriptRoot 'build/gradle-cache') --console=plain $Task
+    $locationPushed = $true
+    if ($Task -eq 'server') {
+        $PSNativeCommandArgumentPassing = 'Standard'
+    }
+    & $gradleWrapper --project-cache-dir (Join-Path $PSScriptRoot 'build/gradle-cache') --console=plain @gradleTaskArguments
 } finally {
-    Pop-Location
+    $PSNativeCommandArgumentPassing = $previousNativeArgumentPassing
+    if ($locationPushed) {
+        Pop-Location
+    }
     if ($projectJdkAvailable) {
         if ($javaHomeWasSet) {
             $env:JAVA_HOME = $previousJavaHome

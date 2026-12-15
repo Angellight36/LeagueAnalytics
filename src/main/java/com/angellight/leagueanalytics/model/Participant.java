@@ -1,5 +1,6 @@
 package com.angellight.leagueanalytics.model;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -7,6 +8,47 @@ import java.util.OptionalInt;
 
 /** Represents one player's recorded participation, Riot ID, and initial match statistics. */
 public final class Participant {
+    /** A selected rune and the match-specific values Riot recorded for its three variables. */
+    public record RuneSelection(OptionalInt runeId, OptionalInt var1, OptionalInt var2, OptionalInt var3) {
+        public RuneSelection {
+            Objects.requireNonNull(runeId, "runeId");
+            Objects.requireNonNull(var1, "var1");
+            Objects.requireNonNull(var2, "var2");
+            Objects.requireNonNull(var3, "var3");
+        }
+    }
+
+    /** Rune selections grouped under one primary or secondary style from Riot's perks object. */
+    public record RuneStyle(
+            Optional<String> description,
+            OptionalInt styleId,
+            Optional<List<RuneSelection>> selections) {
+        public RuneStyle {
+            Objects.requireNonNull(description, "description");
+            Objects.requireNonNull(styleId, "styleId");
+            Objects.requireNonNull(selections, "selections");
+            selections = selections.map(List::copyOf);
+        }
+    }
+
+    /** The three non-rune stat shards in Riot's perks object. */
+    public record StatPerks(OptionalInt defense, OptionalInt flex, OptionalInt offense) {
+        public StatPerks {
+            Objects.requireNonNull(defense, "defense");
+            Objects.requireNonNull(flex, "flex");
+            Objects.requireNonNull(offense, "offense");
+        }
+    }
+
+    /** Rune styles and stat shards as recorded for one participant. */
+    public record Perks(Optional<List<RuneStyle>> styles, Optional<StatPerks> statPerks) {
+        public Perks {
+            Objects.requireNonNull(styles, "styles");
+            Objects.requireNonNull(statPerks, "statPerks");
+            styles = styles.map(List::copyOf);
+        }
+    }
+
     /** Immutable snapshot of the requested gameplay attributes from one match. */
     public record Statistics(
             int championId,
@@ -27,7 +69,34 @@ public final class Participant {
             long goldSpent,
             OptionalInt laneMinionsKilled,
             int neutralMinionsKilled,
-            List<Integer> inventorySlots) {
+            List<Integer> inventorySlots,
+            Optional<Perks> perks) {
+
+        public Statistics(
+                int championId,
+                String championName,
+                int championLevel,
+                int teamId,
+                OptionalInt playerSubteamId,
+                Optional<String> teamPosition,
+                Optional<String> individualPosition,
+                Optional<String> lane,
+                Optional<String> role,
+                Optional<Boolean> win,
+                OptionalInt placement,
+                int kills,
+                int deaths,
+                int assists,
+                long goldEarned,
+                long goldSpent,
+                OptionalInt laneMinionsKilled,
+                int neutralMinionsKilled,
+                List<Integer> inventorySlots) {
+            this(championId, championName, championLevel, teamId, playerSubteamId, teamPosition,
+                    individualPosition, lane, role, win, placement, kills, deaths, assists,
+                    goldEarned, goldSpent, laneMinionsKilled, neutralMinionsKilled, inventorySlots,
+                    Optional.empty());
+        }
 
         public Statistics {
             Objects.requireNonNull(championName, "championName");
@@ -39,6 +108,7 @@ public final class Participant {
             Objects.requireNonNull(win, "win");
             Objects.requireNonNull(placement, "placement");
             Objects.requireNonNull(laneMinionsKilled, "laneMinionsKilled");
+            Objects.requireNonNull(perks, "perks");
             inventorySlots = List.copyOf(inventorySlots);
 
             if (championId < 0 || championLevel < 0 || teamId < 0) {
@@ -114,6 +184,48 @@ public final class Participant {
 
     public Statistics statistics() {
         return statistics;
+    }
+
+    /** Resolves the champion definition from the exact Data Dragon version mapped for this match. */
+    public Optional<ChampionDefinition> championDefinition() {
+        return match.dataDragonVersion().flatMap(version -> version.findChampionDefinition(championId()));
+    }
+
+    /** Resolves final inventory slots by position; zero slots and unavailable definitions stay empty. */
+    public List<Optional<ItemDefinition>> itemDefinitions() {
+        List<Optional<ItemDefinition>> definitions = new ArrayList<>(statistics.inventorySlots().size());
+        for (int itemId : statistics.inventorySlots()) {
+            definitions.add(itemId == 0
+                    ? Optional.empty()
+                    : match.dataDragonVersion().flatMap(version -> version.findItemDefinition(itemId)));
+        }
+        return List.copyOf(definitions);
+    }
+
+    /** Returns the recorded rune styles and stat shards, when Riot supplied them. */
+    public Optional<Perks> perks() {
+        return statistics.perks();
+    }
+
+    /**
+     * Resolves selected runes in style and selection order against this match's exact Data Dragon version.
+     * Missing rune IDs and unavailable definitions retain empty positions.
+     */
+    public List<Optional<RuneDefinition>> runeDefinitions() {
+        List<Optional<RuneDefinition>> definitions = new ArrayList<>();
+        statistics.perks().flatMap(Perks::styles).ifPresent(styles -> {
+            for (RuneStyle style : styles) {
+                style.selections().ifPresent(selections -> {
+                    for (RuneSelection selection : selections) {
+                        definitions.add(selection.runeId().isPresent()
+                                ? match.dataDragonVersion().flatMap(
+                                        version -> version.findRuneDefinition(selection.runeId().getAsInt()))
+                                : Optional.empty());
+                    }
+                });
+            }
+        });
+        return List.copyOf(definitions);
     }
 
     public int championId() {

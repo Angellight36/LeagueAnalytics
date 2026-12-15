@@ -1,4 +1,5 @@
 # TODO
 
-- Agree on the first post-game question and the match and timeline fields it needs.
-- Decide how Java should read the archived JSON and what should trigger the introduction of derived storage.
+- Choose the first post-game analysis question and define its calculation semantics.
+- Review remaining Riot match, participant, and timeline fields before expanding typed domain attributes.
+- Decide whether archive load times justify a rebuildable derived index or whether in-memory ingestion remains sufficient.

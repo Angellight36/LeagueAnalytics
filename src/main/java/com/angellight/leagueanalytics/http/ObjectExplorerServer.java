@@ -8,11 +8,13 @@ import java.util.Objects;
 
 import com.sun.net.httpserver.HttpServer;
 
+import com.angellight.leagueanalytics.model.DataDragonDataset;
 import com.angellight.leagueanalytics.model.MatchDataset;
 
 /** Hosts the read-only object explorer on the local loopback interface. */
 public final class ObjectExplorerServer implements AutoCloseable {
     private final MatchDataset dataset;
+    private final DataDragonDataset dataDragonDataset;
     private final int requestedPort;
     private HttpServer server;
     private boolean started;
@@ -21,7 +23,13 @@ public final class ObjectExplorerServer implements AutoCloseable {
 
     /** Binds an explorer to localhost; port zero asks the operating system for an available port. */
     public ObjectExplorerServer(MatchDataset dataset, int port) {
+        this(dataset, new DataDragonDataset(), port);
+    }
+
+    /** Binds both canonical datasets to localhost; port zero asks the OS for an available port. */
+    public ObjectExplorerServer(MatchDataset dataset, DataDragonDataset dataDragonDataset, int port) {
         this.dataset = Objects.requireNonNull(dataset, "dataset");
+        this.dataDragonDataset = Objects.requireNonNull(dataDragonDataset, "dataDragonDataset");
         if (port < 0 || port > 65_535) {
             throw new IllegalArgumentException("Port must be between 0 and 65535.");
         }
@@ -38,7 +46,7 @@ public final class ObjectExplorerServer implements AutoCloseable {
         }
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
         server = HttpServer.create(new InetSocketAddress(loopback, requestedPort), 0);
-        server.createContext("/", new ExplorerHttpHandler(dataset));
+        server.createContext("/", new ExplorerHttpHandler(dataset, dataDragonDataset));
         server.start();
         started = true;
         shutdownHook = new Thread(this::close, "league-analytics-http-shutdown");

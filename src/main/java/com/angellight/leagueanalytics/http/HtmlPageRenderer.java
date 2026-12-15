@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import com.angellight.leagueanalytics.model.DataDragonDataset;
 import com.angellight.leagueanalytics.model.MatchDataset;
 
 /** Renders the inspection tree as small server-generated HTML pages. */
@@ -11,7 +12,8 @@ final class HtmlPageRenderer {
     String render(
             ExplorerPage page,
             Map<String, Object> inspection,
-            MatchDataset dataset,
+            MatchDataset matchDataset,
+            DataDragonDataset dataDragonDataset,
             InspectionContext context) {
         StringBuilder html = new StringBuilder(8_192);
         html.append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">");
@@ -20,8 +22,12 @@ final class HtmlPageRenderer {
         html.append("<style>").append(STYLES).append("</style></head><body><header>");
         html.append("<h1>LeagueAnalytics Object Explorer</h1><nav>");
         link(html, "/", "Dataset");
-        link(html, "/players", "Players (" + dataset.players().size() + ")");
-        link(html, "/matches", "Matches (" + dataset.matches().size() + ")");
+        link(html, "/players", "Players (" + matchDataset.players().size() + ")");
+        link(html, "/matches", "Matches (" + matchDataset.matches().size() + ")");
+        link(html, "/datadragon", "Data Dragon (" + dataDragonDataset.gameVersions().size() + " versions)");
+        link(html, "/champions", "Champions");
+        link(html, "/items", "Items");
+        link(html, "/runes", "Runes");
         html.append("</nav></header><main><div class=\"page-heading\"><h2>")
                 .append(escape(page.title())).append("</h2>");
         String jsonUrl = "/api" + context.pageBaseUrl();

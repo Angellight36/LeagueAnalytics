@@ -4,6 +4,7 @@ import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -19,27 +20,62 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 
+import com.angellight.leagueanalytics.model.Champion;
+import com.angellight.leagueanalytics.model.ChampionDefinition;
+import com.angellight.leagueanalytics.model.DataDragonDataset;
+import com.angellight.leagueanalytics.model.GameVersion;
+import com.angellight.leagueanalytics.model.Item;
+import com.angellight.leagueanalytics.model.ItemDefinition;
 import com.angellight.leagueanalytics.model.Match;
 import com.angellight.leagueanalytics.model.MatchDataset;
 import com.angellight.leagueanalytics.model.Participant;
 import com.angellight.leagueanalytics.model.Player;
+import com.angellight.leagueanalytics.model.Rune;
+import com.angellight.leagueanalytics.model.RuneDefinition;
+import com.angellight.leagueanalytics.model.MatchTimeline;
+import com.angellight.leagueanalytics.model.TimelineFrame;
 
 /** Builds a safe, paginated tree containing approved model values and links to domain objects. */
 final class ObjectInspector {
     private static final int MAX_DEPTH = 8;
     // Only these domain types and accessor names may execute during an inspection.
-    private static final Map<Class<?>, Set<String>> DOMAIN_ACCESSORS = Map.of(
-            MatchDataset.class, Set.of("players", "matches"),
-            Player.class, Set.of("puuid", "latestGameName", "latestTagline", "participants"),
-            Match.class, Set.of(
+    private static final Map<Class<?>, Set<String>> DOMAIN_ACCESSORS = Map.ofEntries(
+            Map.entry(MatchDataset.class, Set.of("players", "matches")),
+            Map.entry(Player.class, Set.of("puuid", "latestGameName", "latestTagline", "participants")),
+            Map.entry(Match.class, Set.of(
                     "matchId", "gameId", "gameCreationTimestamp", "gameStartTimestamp", "gameEndTimestamp",
                     "gameDuration", "gameVersion", "gameMode", "gameType", "endOfGameResult", "mapId",
-                    "queueId", "platformId", "tournamentCode", "participants"),
-            Participant.class, Set.of(
+                    "queueId", "platformId", "tournamentCode", "dataDragonVersion", "participants", "timeline")),
+            Map.entry(Participant.class, Set.of(
                     "player", "match", "participantId", "gameName", "tagline", "statistics", "championId",
                     "championName", "championLevel", "teamId", "playerSubteamId", "teamPosition",
                     "individualPosition", "lane", "role", "win", "placement", "kills", "deaths", "assists",
-                    "goldEarned", "goldSpent", "laneMinionsKilled", "neutralMinionsKilled", "inventorySlots"));
+                    "goldEarned", "goldSpent", "laneMinionsKilled", "neutralMinionsKilled", "inventorySlots",
+                    "championDefinition", "itemDefinitions", "perks", "runeDefinitions")),
+            Map.entry(DataDragonDataset.class, Set.of(
+                    "gameVersions", "latestVersion", "latestVersionNumber", "patchMappings", "champions", "items", "runes")),
+            Map.entry(GameVersion.class, Set.of(
+                    "versionNumber", "championDefinitions", "itemDefinitions", "runeDefinitions")),
+            Map.entry(Champion.class, Set.of("id", "definitions")),
+            Map.entry(ChampionDefinition.class, Set.of(
+                    "id", "champion", "gameVersion", "identifier", "displayName", "title", "tags",
+                    "baseStatistics", "growthStatistics")),
+            Map.entry(Item.class, Set.of("id", "definitions")),
+            Map.entry(ItemDefinition.class, Set.of(
+                    "id", "item", "gameVersion", "name", "description", "gold", "statistics", "tags",
+                    "mapAvailability", "recipeComponentIds", "upgradeItemIds", "recipeComponents", "upgrades",
+                    "unresolvedRecipeComponentIds", "unresolvedUpgradeItemIds")),
+            Map.entry(Rune.class, Set.of("id", "definitions")),
+            Map.entry(RuneDefinition.class, Set.of(
+                    "id", "rune", "gameVersion", "identifier", "name", "shortDescription", "longDescription",
+                    "pathId", "pathIdentifier", "pathName", "slotIndex", "runeIndexInSlot")),
+            Map.entry(MatchTimeline.class, Set.of(
+                    "match", "dataVersion", "metadataParticipantPuuids", "metadataFields", "gameId",
+                    "frameIntervalMillis", "endOfGameResult", "participants", "findParticipant",
+                    "infoFields", "frames")),
+            Map.entry(TimelineFrame.class, Set.of(
+                    "timeline", "index", "timestampMillis", "participantFrames", "findParticipantFrame",
+                    "events", "fields")));
     private static final Set<String> OBJECT_METHODS = Set.of(
             "getClass", "toString", "hashCode", "equals", "clone", "finalize",
             "notify", "notifyAll", "wait");
@@ -322,6 +358,37 @@ final class ObjectInspector {
         if (value instanceof MatchDataset) {
             return new DomainReference("dataset", prefix + "/");
         }
+        if (value instanceof DataDragonDataset) {
+            return new DomainReference("dataDragon", prefix + "/datadragon");
+        }
+        if (value instanceof GameVersion version) {
+            String path = "/datadragon/versions/" + encodePathSegment(version.versionNumber());
+            return new DomainReference(version.versionNumber(), prefix + path);
+        }
+        if (value instanceof Champion champion) {
+            return new DomainReference(Integer.toString(champion.id()), prefix + "/champions/" + champion.id());
+        }
+        if (value instanceof ChampionDefinition definition) {
+            String path = "/champions/" + definition.id() + "/definitions/"
+                    + encodePathSegment(definition.gameVersion().versionNumber());
+            return new DomainReference(definition.id() + "/" + definition.gameVersion().versionNumber(), prefix + path);
+        }
+        if (value instanceof Item item) {
+            return new DomainReference(Integer.toString(item.id()), prefix + "/items/" + item.id());
+        }
+        if (value instanceof ItemDefinition definition) {
+            String path = "/items/" + definition.id() + "/definitions/"
+                    + encodePathSegment(definition.gameVersion().versionNumber());
+            return new DomainReference(definition.id() + "/" + definition.gameVersion().versionNumber(), prefix + path);
+        }
+        if (value instanceof Rune rune) {
+            return new DomainReference(Integer.toString(rune.id()), prefix + "/runes/" + rune.id());
+        }
+        if (value instanceof RuneDefinition definition) {
+            String path = "/runes/" + definition.id() + "/definitions/"
+                    + encodePathSegment(definition.gameVersion().versionNumber());
+            return new DomainReference(definition.id() + "/" + definition.gameVersion().versionNumber(), prefix + path);
+        }
         if (value instanceof Player player) {
             return new DomainReference(player.puuid(), prefix + "/players/" + encodePathSegment(player.puuid()));
         }
@@ -333,6 +400,17 @@ final class ObjectInspector {
             String url = prefix + "/matches/" + encodePathSegment(matchId)
                     + "/participants/" + participant.participantId();
             return new DomainReference(matchId + "/" + participant.participantId(), url);
+        }
+        if (value instanceof MatchTimeline timeline) {
+            String matchId = timeline.match().matchId();
+            String url = prefix + "/matches/" + encodePathSegment(matchId) + "/timeline";
+            return new DomainReference(matchId + "/timeline", url);
+        }
+        if (value instanceof TimelineFrame frame) {
+            String matchId = frame.timeline().match().matchId();
+            String url = prefix + "/matches/" + encodePathSegment(matchId)
+                    + "/timeline/frames/" + frame.index();
+            return new DomainReference(matchId + "/timeline/frames/" + frame.index(), url);
         }
         throw new IllegalArgumentException("Unrecognized domain reference type: " + value.getClass().getTypeName());
     }
@@ -379,6 +457,7 @@ final class ObjectInspector {
     private static boolean isScalar(Object value) {
         Class<?> type = value.getClass();
         return value instanceof String
+                || value instanceof BigDecimal
                 || type == boolean.class || type == Boolean.class
                 || type == byte.class || type == Byte.class
                 || type == short.class || type == Short.class

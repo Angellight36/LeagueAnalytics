@@ -1,7 +1,9 @@
 package com.angellight.leagueanalytics;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -13,18 +15,25 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
+import com.angellight.leagueanalytics.archive.DataDragonArchiveLoader;
 import com.angellight.leagueanalytics.archive.MatchArchiveLoader;
 import com.angellight.leagueanalytics.archive.MatchArchiveLoader.LoadReport;
 import com.angellight.leagueanalytics.archive.MatchArchiveLoader.RejectedFile;
+import com.angellight.leagueanalytics.archive.TimelineArchiveLoader;
 import com.angellight.leagueanalytics.http.ObjectExplorerServer;
+import com.angellight.leagueanalytics.model.DataDragonDataset;
+import com.angellight.leagueanalytics.model.ItemDefinition;
 import com.angellight.leagueanalytics.model.Match;
 import com.angellight.leagueanalytics.model.MatchDataset;
 import com.angellight.leagueanalytics.model.Participant;
 import com.angellight.leagueanalytics.model.Player;
+import com.angellight.leagueanalytics.model.RuneDefinition;
 
 /** Runs archive summaries or hosts the read-only local object explorer. */
 public final class LeagueAnalytics {
     private static final Path DEFAULT_ARCHIVE = Path.of("riot_data", "matches");
+    private static final Path DEFAULT_TIMELINES_ARCHIVE = Path.of("riot_data", "timelines");
+    private static final Path DEFAULT_DATADRAGON_ARCHIVE = Path.of("riot_data", "datadragon");
     private static final int DEFAULT_HTTP_PORT = 8080;
     private static final Set<String> CONVENTIONAL_GAME_MODES = Set.of("CLASSIC", "ARAM", "URF", "SWIFTPLAY");
 
@@ -37,36 +46,79 @@ public final class LeagueAnalytics {
      */
     public static void main(String[] args) throws IOException {
         if (args.length > 0 && args[0].equals("server")) {
-            runServer(parseServerArguments(args));
+            runServer(parseServerArguments(args), loadDataDragon());
             return;
         }
 
         LaunchOptions options = parseArguments(args);
-        MatchDataset dataset = new MatchDataset();
+        DataDragonDataset dataDragonDataset = loadDataDragon();
+        MatchDataset dataset = new MatchDataset(dataDragonDataset);
         LoadReport report = new MatchArchiveLoader().load(options.archiveDirectory(), dataset);
+        TimelineArchiveLoader.LoadReport timelineReport = loadTimelines(options.timelineDirectory(), dataset);
 
         printArchiveSummary(dataset, report);
+        printTimelineSummary(timelineReport);
         if (options.riotId().isPresent()) {
             printPlayerSummary(dataset, options.riotId().orElseThrow());
         }
     }
 
-    private static void runServer(ServerOptions options) throws IOException {
-        MatchDataset dataset = new MatchDataset();
+    private static void runServer(ServerOptions options, DataDragonDataset dataDragonDataset) throws IOException {
+        MatchDataset dataset = new MatchDataset(dataDragonDataset);
         LoadReport report = new MatchArchiveLoader().load(options.archiveDirectory(), dataset);
+        TimelineArchiveLoader.LoadReport timelineReport = loadTimelines(options.timelineDirectory(), dataset);
         printArchiveSummary(dataset, report);
+        printTimelineSummary(timelineReport);
 
-        ObjectExplorerServer server = new ObjectExplorerServer(dataset, options.port());
+        ObjectExplorerServer server = new ObjectExplorerServer(dataset, dataDragonDataset, options.port());
         server.start();
         System.out.println("Object explorer listening at http://127.0.0.1:" + server.port() + "/");
         System.out.println("JSON API available under http://127.0.0.1:" + server.port() + "/api/");
         System.out.println("Press Ctrl+C to stop the server.");
     }
 
+    private static DataDragonDataset loadDataDragon() throws IOException {
+        DataDragonArchiveLoader.LoadResult result = new DataDragonArchiveLoader().load(DEFAULT_DATADRAGON_ARCHIVE);
+        DataDragonArchiveLoader.LoadReport report = result.report();
+        System.out.println("Data Dragon files discovered: " + report.filesDiscovered());
+        System.out.println("Data Dragon versions loaded: " + report.loadedVersions().size());
+        System.out.println("Loaded versions: " + String.join(", ", report.loadedVersions()));
+        System.out.println("Champion identities / definitions: " + report.championIdentities()
+                + " / " + report.championDefinitions());
+        System.out.println("Item identities / definitions: " + report.itemIdentities()
+                + " / " + report.itemDefinitions());
+        System.out.println("Rune identities / definitions: " + report.runeIdentities()
+                + " / " + report.runeDefinitions());
+        System.out.println("Unresolved Data Dragon references: " + report.unresolvedReferences().size());
+        for (DataDragonArchiveLoader.UnresolvedReference reference : report.unresolvedReferences()) {
+            System.out.println("  " + reference.source() + " -> " + reference.target());
+        }
+        System.out.println("Rejected Data Dragon files: " + report.rejectedFiles().size());
+        for (DataDragonArchiveLoader.RejectedFile rejectedFile : report.rejectedFiles()) {
+            System.out.println("  " + rejectedFile.fileName() + ": " + rejectedFile.reason());
+        }
+        System.out.printf(
+                Locale.ROOT,
+                "Data Dragon loading time: %.3f seconds%n",
+                report.elapsed().toNanos() / 1_000_000_000.0);
+        return result.dataset();
+    }
+
+    private static TimelineArchiveLoader.LoadReport loadTimelines(Path archiveDirectory, MatchDataset dataset)
+            throws IOException {
+        if (!Files.isDirectory(archiveDirectory)) {
+            System.out.println("Timeline archive directory is unavailable; no timelines loaded: " + archiveDirectory);
+            return new TimelineArchiveLoader.LoadReport(0, 0, 0, 0, 0, List.of(), List.of(), Duration.ZERO);
+        }
+        return new TimelineArchiveLoader().load(archiveDirectory, dataset);
+    }
+
     private static ServerOptions parseServerArguments(String[] args) {
         Path archiveDirectory = DEFAULT_ARCHIVE;
+        Path timelineDirectory = DEFAULT_TIMELINES_ARCHIVE;
         int port = DEFAULT_HTTP_PORT;
         boolean archiveSpecified = false;
+        boolean timelinesSpecified = false;
         boolean portSpecified = false;
         for (int index = 1; index < args.length; index++) {
             String argument = args[index];
@@ -76,6 +128,12 @@ public final class LeagueAnalytics {
                 }
                 archiveDirectory = Path.of(args[++index]);
                 archiveSpecified = true;
+            } else if (argument.equals("--timelines")) {
+                if (timelinesSpecified || index + 1 == args.length) {
+                    throw serverUsage();
+                }
+                timelineDirectory = Path.of(args[++index]);
+                timelinesSpecified = true;
             } else if (argument.equals("--port")) {
                 if (portSpecified || index + 1 == args.length) {
                     throw serverUsage();
@@ -86,7 +144,10 @@ public final class LeagueAnalytics {
                 throw serverUsage();
             }
         }
-        return new ServerOptions(archiveDirectory, port);
+        if (archiveSpecified && !timelinesSpecified) {
+            timelineDirectory = archiveDirectory.resolveSibling("timelines");
+        }
+        return new ServerOptions(archiveDirectory, timelineDirectory, port);
     }
 
     private static int parsePort(String value) {
@@ -102,26 +163,74 @@ public final class LeagueAnalytics {
     }
 
     private static IllegalArgumentException serverUsage() {
-        return new IllegalArgumentException("Usage: LeagueAnalytics server [--archive match-archive-directory] [--port 0-65535]");
+        return new IllegalArgumentException(
+                "Usage: LeagueAnalytics server [--archive match-archive-directory] [--timelines timeline-directory] [--port 0-65535]");
     }
 
     private static LaunchOptions parseArguments(String[] args) {
-        if (args.length == 0) {
-            return new LaunchOptions(DEFAULT_ARCHIVE, Optional.empty());
+        Path archiveDirectory = DEFAULT_ARCHIVE;
+        Path timelineDirectory = DEFAULT_TIMELINES_ARCHIVE;
+        Optional<String> riotId = Optional.empty();
+        boolean archiveSpecified = false;
+        boolean timelinesSpecified = false;
+        for (int index = 0; index < args.length; index++) {
+            String argument = args[index];
+            if (argument.equals("--player")) {
+                if (riotId.isPresent() || index + 1 == args.length) {
+                    throw launchUsage();
+                }
+                riotId = Optional.of(args[++index]);
+            } else if (argument.equals("--timelines")) {
+                if (timelinesSpecified || index + 1 == args.length) {
+                    throw launchUsage();
+                }
+                timelineDirectory = Path.of(args[++index]);
+                timelinesSpecified = true;
+            } else if (argument.startsWith("--")) {
+                throw launchUsage();
+            } else if (!archiveSpecified) {
+                archiveDirectory = Path.of(argument);
+                archiveSpecified = true;
+            } else if (riotId.isEmpty()) {
+                riotId = Optional.of(argument);
+            } else {
+                throw launchUsage();
+            }
         }
-        if (args.length == 1 && args[0].equals("--player")) {
-            throw new IllegalArgumentException("Usage: LeagueAnalytics [match-archive-directory] [Riot-ID] | --player Riot-ID");
+        if (archiveSpecified && !timelinesSpecified) {
+            timelineDirectory = archiveDirectory.resolveSibling("timelines");
         }
-        if (args.length == 2 && args[0].equals("--player")) {
-            return new LaunchOptions(DEFAULT_ARCHIVE, Optional.of(args[1]));
+        return new LaunchOptions(archiveDirectory, timelineDirectory, riotId);
+    }
+
+    private static IllegalArgumentException launchUsage() {
+        return new IllegalArgumentException(
+                "Usage: LeagueAnalytics [match-archive-directory] [Riot-ID] [--timelines timeline-directory] | --player Riot-ID [--timelines timeline-directory]");
+    }
+
+    private static void printTimelineSummary(TimelineArchiveLoader.LoadReport report) {
+        System.out.println("Timeline files discovered: " + report.filesDiscovered());
+        System.out.println("Successfully loaded timelines: " + report.successfullyLoadedTimelines());
+        System.out.println("Timeline frames: " + report.frames());
+        System.out.println("Participant frames: " + report.participantFrames());
+        System.out.println("Timeline events: " + report.events());
+        System.out.println("Unresolved event participant references: "
+                + report.unresolvedParticipantReferences().size());
+        for (TimelineArchiveLoader.UnresolvedParticipantReference reference
+                : report.unresolvedParticipantReferences().stream().limit(20).toList()) {
+            System.out.println("  " + reference.matchId() + " frame " + reference.frameIndex()
+                    + " event " + reference.eventIndex() + " " + reference.fieldName()
+                    + " -> participant " + reference.participantId());
         }
-        if (args.length == 1) {
-            return new LaunchOptions(Path.of(args[0]), Optional.empty());
+        if (report.unresolvedParticipantReferences().size() > 20) {
+            System.out.println("  ... " + (report.unresolvedParticipantReferences().size() - 20) + " more");
         }
-        if (args.length == 2) {
-            return new LaunchOptions(Path.of(args[0]), Optional.of(args[1]));
+        System.out.println("Rejected timeline files: " + report.rejectedFiles().size());
+        for (TimelineArchiveLoader.RejectedFile rejectedFile : report.rejectedFiles()) {
+            System.out.println("  " + rejectedFile.fileName() + ": " + rejectedFile.reason());
         }
-        throw new IllegalArgumentException("Usage: LeagueAnalytics [match-archive-directory] [Riot-ID] | --player Riot-ID");
+        System.out.printf(Locale.ROOT, "Timeline loading time: %.3f seconds%n",
+                report.elapsed().toNanos() / 1_000_000_000.0);
     }
 
     private static void printArchiveSummary(MatchDataset dataset, LoadReport report) {
@@ -131,11 +240,89 @@ public final class LeagueAnalytics {
         System.out.println("Aborted matches: " + report.abortedMatches());
         System.out.println("Unique players: " + dataset.players().size());
         System.out.println("Total participants: " + report.totalParticipants());
+        printDefinitionLinkSummary(dataset);
         System.out.println("Rejected files: " + report.rejectedFiles().size());
         for (RejectedFile rejectedFile : report.rejectedFiles()) {
             System.out.println("  " + rejectedFile.fileName() + ": " + rejectedFile.reason());
         }
         System.out.printf(Locale.ROOT, "Total loading time: %.3f seconds%n", report.elapsed().toNanos() / 1_000_000_000.0);
+    }
+
+    private static void printDefinitionLinkSummary(MatchDataset dataset) {
+        int resolvedMatches = 0;
+        int resolvedChampions = 0;
+        int totalChampions = 0;
+        int resolvedItems = 0;
+        int totalItems = 0;
+        int resolvedRunes = 0;
+        int totalRunes = 0;
+        int zeroRuneSelections = 0;
+        int missingRuneIds = 0;
+        List<String> unresolved = new ArrayList<>();
+        for (Match match : dataset.matches()) {
+            if (match.dataDragonVersion().isPresent()) {
+                resolvedMatches++;
+            } else {
+                unresolved.add(match.matchId() + " gameVersion=" + match.gameVersion());
+            }
+            for (Participant participant : match.participants()) {
+                totalChampions++;
+                if (participant.championDefinition().isPresent()) {
+                    resolvedChampions++;
+                } else {
+                    unresolved.add(match.matchId() + " participant=" + participant.participantId()
+                            + " championId=" + participant.championId());
+                }
+                List<Optional<ItemDefinition>> itemDefinitions = participant.itemDefinitions();
+                for (int slot = 0; slot < participant.inventorySlots().size(); slot++) {
+                    int itemId = participant.inventorySlots().get(slot);
+                    if (itemId == 0) {
+                        continue;
+                    }
+                    totalItems++;
+                    if (itemDefinitions.get(slot).isPresent()) {
+                        resolvedItems++;
+                    } else {
+                        unresolved.add(match.matchId() + " participant=" + participant.participantId()
+                                + " itemId=" + itemId);
+                    }
+                }
+                List<Optional<RuneDefinition>> runeDefinitions = participant.runeDefinitions();
+                int runeIndex = 0;
+                for (Participant.RuneStyle style : participant.perks().flatMap(Participant.Perks::styles)
+                        .orElse(List.of())) {
+                    for (Participant.RuneSelection selection : style.selections().orElse(List.of())) {
+                        Optional<RuneDefinition> definition = runeDefinitions.get(runeIndex++);
+                        if (selection.runeId().isEmpty()) {
+                            missingRuneIds++;
+                        } else if (selection.runeId().getAsInt() == 0) {
+                            zeroRuneSelections++;
+                        } else {
+                            totalRunes++;
+                            if (definition.isPresent()) {
+                                resolvedRunes++;
+                            } else {
+                                unresolved.add(match.matchId() + " participant=" + participant.participantId()
+                                        + " runeId=" + selection.runeId().getAsInt());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("Matches with exact Data Dragon versions: " + resolvedMatches + "/" + dataset.matches().size());
+        System.out.println("Participant champion definitions: " + resolvedChampions + "/" + totalChampions);
+        System.out.println("Final inventory item definitions: " + resolvedItems + "/" + totalItems);
+        System.out.println("Selected rune definitions: " + resolvedRunes + "/" + totalRunes);
+        System.out.println("Rune selections recorded with zero IDs: " + zeroRuneSelections);
+        System.out.println("Rune selections with missing IDs: " + missingRuneIds);
+        if (!unresolved.isEmpty()) {
+            System.out.println("Unresolved match-to-definition references: " + unresolved.size());
+            unresolved.stream().limit(20).forEach(reference -> System.out.println("  " + reference));
+            if (unresolved.size() > 20) {
+                System.out.println("  ... " + (unresolved.size() - 20) + " more");
+            }
+        }
     }
 
     private static void printPlayerSummary(MatchDataset dataset, String requestedRiotId) {
@@ -322,9 +509,9 @@ public final class LeagueAnalytics {
                 && participant.win().isPresent();
     }
 
-    private record LaunchOptions(Path archiveDirectory, Optional<String> riotId) {
+    private record LaunchOptions(Path archiveDirectory, Path timelineDirectory, Optional<String> riotId) {
     }
 
-    private record ServerOptions(Path archiveDirectory, int port) {
+    private record ServerOptions(Path archiveDirectory, Path timelineDirectory, int port) {
     }
 }

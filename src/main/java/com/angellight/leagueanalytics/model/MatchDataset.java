@@ -6,15 +6,28 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.HashSet;
 
 /** Owns canonical player identities, registered matches, and their participant relationships. */
 public final class MatchDataset {
+    private final DataDragonDataset dataDragonDataset;
     private final Map<String, Player> playersByPuuid = new LinkedHashMap<>();
     private final Map<String, Match> matchesById = new LinkedHashMap<>();
     private final Collection<Player> playerView =
             Collections.unmodifiableCollection(playersByPuuid.values());
     private final Collection<Match> matchView =
             Collections.unmodifiableCollection(matchesById.values());
+
+    /** Creates a match dataset without Data Dragon definition links. */
+    public MatchDataset() {
+        this(null);
+    }
+
+    /** Creates a match dataset that resolves exact archived patch mappings to Data Dragon versions. */
+    public MatchDataset(DataDragonDataset dataDragonDataset) {
+        this.dataDragonDataset = dataDragonDataset;
+    }
 
     /**
      * Registers a match and its shared Riot metadata. Empty timestamp optionals represent
@@ -30,9 +43,91 @@ public final class MatchDataset {
             throw new IllegalArgumentException("Match ID is already registered.");
         }
 
-        Match match = new Match(matchId, metadata);
+        Match match = new Match(matchId, metadata, dataDragonDataset);
         matchesById.put(matchId, match);
         return match;
+    }
+
+    /**
+     * Registers the one timeline associated with an existing match after validating every relationship.
+     * No dataset relationship changes unless the complete timeline can be linked to that match.
+     */
+    public MatchTimeline registerTimeline(String matchId, MatchTimeline.Data data) {
+        requireIdentifier(matchId, "matchId");
+        Objects.requireNonNull(data, "data");
+        Match match = matchesById.get(matchId);
+        if (match == null) {
+            throw new IllegalArgumentException("Match must be registered before its timeline.");
+        }
+        if (match.hasTimeline()) {
+            throw new IllegalArgumentException("A timeline is already registered for this match.");
+        }
+        if (data.gameId() != match.gameId()) {
+            throw new IllegalArgumentException("Timeline game ID does not match its Riot match.");
+        }
+        if (!data.endOfGameResult().equals(match.endOfGameResult())) {
+            throw new IllegalArgumentException("Timeline end-of-game result does not match its Riot match.");
+        }
+
+        Map<Integer, Participant> participantsById = new LinkedHashMap<>();
+        for (Participant participant : match.participants()) {
+            participantsById.put(participant.participantId(), participant);
+        }
+        Set<Integer> timelineParticipantIds = new HashSet<>();
+        for (MatchTimeline.ParticipantData participantData : data.participants()) {
+            if (!timelineParticipantIds.add(participantData.participantId())) {
+                throw new IllegalArgumentException("Timeline contains a duplicate participant ID.");
+            }
+            Participant participant = participantsById.get(participantData.participantId());
+            if (participant == null) {
+                throw new IllegalArgumentException("Timeline references an unregistered participant.");
+            }
+            if (participantData.puuid().isPresent()) {
+                String timelinePuuid = participantData.puuid().orElseThrow();
+                if (!timelinePuuid.equals(participant.player().puuid())) {
+                    throw new IllegalArgumentException("Timeline participant PUUID does not match its match record.");
+                }
+            }
+        }
+        if (!timelineParticipantIds.equals(participantsById.keySet())) {
+            throw new IllegalArgumentException("Timeline participant IDs do not match its Riot match.");
+        }
+        for (TimelineFrame.Data frame : data.frames()) {
+            if (frame.participantFrames().isEmpty()) {
+                continue;
+            }
+            Set<Integer> frameParticipantIds = new HashSet<>();
+            for (TimelineParticipantFrame.Data participantFrame : frame.participantFrames().orElseThrow()) {
+                if (!frameParticipantIds.add(participantFrame.participantId())) {
+                    throw new IllegalArgumentException("Timeline frame contains a duplicate participant ID.");
+                }
+                if (!participantsById.containsKey(participantFrame.participantId())) {
+                    throw new IllegalArgumentException("Timeline frame references an unregistered participant.");
+                }
+            }
+        }
+        for (TimelineFrame.Data frame : data.frames()) {
+            if (frame.events().isEmpty()) {
+                continue;
+            }
+            for (TimelineEvent event : frame.events().orElseThrow()) {
+                for (TimelineEvent.ParticipantReference reference : event.participantReferences()) {
+                    if (reference.participant().isEmpty()) {
+                        continue;
+                    }
+                    Participant participant = reference.participant().orElseThrow();
+                    if (participant.match() != match
+                            || participantsById.get(reference.participantId()) != participant) {
+                        throw new IllegalArgumentException(
+                                "Timeline event references a participant outside its Riot match.");
+                    }
+                }
+            }
+        }
+
+        MatchTimeline timeline = new MatchTimeline(match, data);
+        match.attachTimeline(timeline);
+        return timeline;
     }
 
     /**

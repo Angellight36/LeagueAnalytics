@@ -12,6 +12,7 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 
+import com.angellight.leagueanalytics.model.DataDragonDataset;
 import com.angellight.leagueanalytics.model.MatchDataset;
 
 /** Validates HTTP requests and delegates routing, inspection, and rendering. */
@@ -19,15 +20,17 @@ final class ExplorerHttpHandler implements HttpHandler {
     private static final int DEFAULT_PAGE_SIZE = 25;
     private static final int MAX_PAGE_SIZE = 100;
 
-    private final MatchDataset dataset;
+    private final MatchDataset matchDataset;
+    private final DataDragonDataset dataDragonDataset;
     private final ExplorerController controller;
     private final ObjectInspector inspector = new ObjectInspector();
     private final HtmlPageRenderer htmlRenderer = new HtmlPageRenderer();
     private final JsonPageRenderer jsonRenderer = new JsonPageRenderer();
 
-    ExplorerHttpHandler(MatchDataset dataset) {
-        this.dataset = dataset;
-        controller = new ExplorerController(dataset);
+    ExplorerHttpHandler(MatchDataset matchDataset, DataDragonDataset dataDragonDataset) {
+        this.matchDataset = matchDataset;
+        this.dataDragonDataset = dataDragonDataset;
+        controller = new ExplorerController(matchDataset, dataDragonDataset);
     }
 
     @Override
@@ -59,7 +62,8 @@ final class ExplorerHttpHandler implements HttpHandler {
             if (api) {
                 send(exchange, 200, "application/json; charset=utf-8", jsonRenderer.render(page, inspection, context));
             } else {
-                byte[] body = JsonPageRenderer.toUtf8(htmlRenderer.render(page, inspection, dataset, context));
+                byte[] body = JsonPageRenderer.toUtf8(
+                        htmlRenderer.render(page, inspection, matchDataset, dataDragonDataset, context));
                 send(exchange, 200, "text/html; charset=utf-8", body);
             }
         } catch (ExplorerRequestException exception) {

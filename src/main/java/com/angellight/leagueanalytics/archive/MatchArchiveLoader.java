@@ -248,6 +248,7 @@ public final class MatchArchiveLoader {
         for (int slot = 0; slot <= 6; slot++) {
             inventorySlots.add(requiredNonnegativeInt(participant, "item" + slot, location + ".item" + slot));
         }
+        Optional<Participant.Perks> perks = parsePerks(participant, location + ".perks");
 
         return new Participant.Statistics(
                 championId,
@@ -268,7 +269,62 @@ public final class MatchArchiveLoader {
                 goldSpent,
                 laneMinionsKilled,
                 neutralMinionsKilled,
-                inventorySlots);
+                inventorySlots,
+                perks);
+    }
+
+    private static Optional<Participant.Perks> parsePerks(JsonNode participant, String location)
+            throws RecordException {
+        JsonNode perksNode = participant.get("perks");
+        if (perksNode == null || perksNode.isNull()) {
+            return Optional.empty();
+        }
+        JsonNode perks = requireObject(perksNode, location);
+        Optional<List<Participant.RuneStyle>> styles = Optional.empty();
+        JsonNode stylesNode = perks.get("styles");
+        if (stylesNode != null && !stylesNode.isNull()) {
+            if (!stylesNode.isArray()) {
+                throw new RecordException(location + ".styles must be an array or null");
+            }
+            List<Participant.RuneStyle> parsedStyles = new ArrayList<>(stylesNode.size());
+            for (int styleIndex = 0; styleIndex < stylesNode.size(); styleIndex++) {
+                String styleLocation = location + ".styles[" + styleIndex + "]";
+                JsonNode style = requireObject(stylesNode.get(styleIndex), styleLocation);
+                Optional<String> description = optionalString(style, "description", styleLocation + ".description");
+                OptionalInt styleId = optionalNonnegativeInt(style, "style", styleLocation + ".style");
+                Optional<List<Participant.RuneSelection>> selections = Optional.empty();
+                JsonNode selectionsNode = style.get("selections");
+                if (selectionsNode != null && !selectionsNode.isNull()) {
+                    if (!selectionsNode.isArray()) {
+                        throw new RecordException(styleLocation + ".selections must be an array or null");
+                    }
+                    List<Participant.RuneSelection> parsedSelections = new ArrayList<>(selectionsNode.size());
+                    for (int selectionIndex = 0; selectionIndex < selectionsNode.size(); selectionIndex++) {
+                        String selectionLocation = styleLocation + ".selections[" + selectionIndex + "]";
+                        JsonNode selection = requireObject(selectionsNode.get(selectionIndex), selectionLocation);
+                        parsedSelections.add(new Participant.RuneSelection(
+                                optionalNonnegativeInt(selection, "perk", selectionLocation + ".perk"),
+                                optionalInt(selection, "var1", selectionLocation + ".var1"),
+                                optionalInt(selection, "var2", selectionLocation + ".var2"),
+                                optionalInt(selection, "var3", selectionLocation + ".var3")));
+                    }
+                    selections = Optional.of(List.copyOf(parsedSelections));
+                }
+                parsedStyles.add(new Participant.RuneStyle(description, styleId, selections));
+            }
+            styles = Optional.of(List.copyOf(parsedStyles));
+        }
+
+        Optional<Participant.StatPerks> statPerks = Optional.empty();
+        JsonNode statPerksNode = perks.get("statPerks");
+        if (statPerksNode != null && !statPerksNode.isNull()) {
+            JsonNode stat = requireObject(statPerksNode, location + ".statPerks");
+            statPerks = Optional.of(new Participant.StatPerks(
+                    optionalNonnegativeInt(stat, "defense", location + ".statPerks.defense"),
+                    optionalNonnegativeInt(stat, "flex", location + ".statPerks.flex"),
+                    optionalNonnegativeInt(stat, "offense", location + ".statPerks.offense")));
+        }
+        return Optional.of(new Participant.Perks(styles, statPerks));
     }
 
     private static JsonNode requireObject(JsonNode value, String location) throws RecordException {
@@ -345,6 +401,15 @@ public final class MatchArchiveLoader {
             return OptionalInt.empty();
         }
         return OptionalInt.of(requiredNonnegativeInt(parent, name, location));
+    }
+
+    private static OptionalInt optionalInt(JsonNode parent, String name, String location)
+            throws RecordException {
+        JsonNode value = parent.get(name);
+        if (value == null || value.isNull()) {
+            return OptionalInt.empty();
+        }
+        return OptionalInt.of(requiredInt(parent, name, location));
     }
 
     private static int requiredNonnegativeInt(JsonNode parent, String name, String location)

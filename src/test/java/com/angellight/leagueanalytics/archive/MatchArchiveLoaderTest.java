@@ -1,12 +1,14 @@
 package com.angellight.leagueanalytics.archive;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.zip.GZIPOutputStream;
@@ -19,6 +21,11 @@ import com.angellight.leagueanalytics.archive.MatchArchiveLoader.RejectedFile;
 import com.angellight.leagueanalytics.model.Match;
 import com.angellight.leagueanalytics.model.MatchDataset;
 import com.angellight.leagueanalytics.model.Participant;
+import com.angellight.leagueanalytics.model.ChampionDefinition;
+import com.angellight.leagueanalytics.model.DataDragonDataset;
+import com.angellight.leagueanalytics.model.GameVersion;
+import com.angellight.leagueanalytics.model.ItemDefinition;
+import com.angellight.leagueanalytics.model.RuneDefinition;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -81,6 +88,80 @@ public final class MatchArchiveLoaderTest {
         assertEquals(200, participant.laneMinionsKilled().orElseThrow());
         assertEquals(20, participant.neutralMinionsKilled());
         assertEquals(List.of(1001, 2003, 0, 0, 0, 0, 3340), participant.inventorySlots());
+        assertEquals(2, participant.perks().orElseThrow().styles().orElseThrow().size());
+        assertEquals(List.of(8112, 8347), participant.perks().orElseThrow().styles().orElseThrow().stream()
+                .flatMap(style -> style.selections().orElseThrow().stream())
+                .map(selection -> selection.runeId().orElseThrow())
+                .toList());
+        assertEquals(-2, participant.perks().orElseThrow().styles().orElseThrow().get(1)
+                .selections().orElseThrow().getFirst().var1().orElseThrow());
+    }
+
+    @Test
+    void resolvesParticipantDefinitionsFromOnlyTheExactMappedGameVersion(@TempDir Path archiveDirectory)
+            throws IOException {
+        writeCompressedMatch(
+                archiveDirectory,
+                "versioned.json.gz",
+                matchJson("NA1_versioned", 123456L, 1_735_689_600_000L,
+                        "15.7.1+build", "GameComplete",
+                        participantJson(1, "player-puuid", "PlayerName", "TAG")));
+
+        DataDragonDataset dataDragon = new DataDragonDataset();
+        MatchDataset matches = new MatchDataset(dataDragon);
+        new MatchArchiveLoader().load(archiveDirectory, matches);
+        Match match = matches.findMatch("NA1_versioned").orElseThrow();
+        Participant participant = match.findParticipant(1).orElseThrow();
+        assertTrue(match.dataDragonVersion().isEmpty());
+
+        dataDragon.registerPatchMetadata("15.1.1", Map.of("15.7.1+build",
+                new DataDragonDataset.PatchMapping("15.1.1", OptionalInt.of(1))));
+        GameVersion version = dataDragon.registerGameVersion("15.1.1");
+        ChampionDefinition champion = dataDragon.registerChampionDefinition(version, 266,
+                new ChampionDefinition.Attributes(Optional.of("Aatrox"), Optional.of("Aatrox"),
+                        Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty()));
+        ItemDefinition firstItem = dataDragon.registerItemDefinition(version, 1001,
+                itemAttributes("Boots"));
+        ItemDefinition lastItem = dataDragon.registerItemDefinition(version, 3340,
+                itemAttributes("Warding Totem"));
+        RuneDefinition rune = dataDragon.registerRuneDefinition(version, 8112,
+                new RuneDefinition.Attributes(Optional.of("Electrocute"), Optional.of("Electrocute"),
+                        Optional.empty(), Optional.empty(), 8100, Optional.empty(), Optional.empty(), 0, 0));
+
+        assertSame(version, match.dataDragonVersion().orElseThrow());
+        assertSame(champion, participant.championDefinition().orElseThrow());
+        assertEquals(List.of(Optional.of(firstItem.id()), Optional.empty(), Optional.empty(), Optional.empty(),
+                        Optional.empty(), Optional.empty(), Optional.of(lastItem.id())),
+                participant.itemDefinitions().stream().map(item -> item.map(ItemDefinition::id)).toList());
+        assertEquals(List.of(Optional.of(rune.id()), Optional.empty()), participant.runeDefinitions().stream()
+                .map(definition -> definition.map(RuneDefinition::id)).toList());
+    }
+
+    @Test
+    void doesNotSubstituteDefinitionsWhenTheExactPatchMappingIsMissing(@TempDir Path archiveDirectory)
+            throws IOException {
+        writeCompressedMatch(
+                archiveDirectory,
+                "unmapped.json.gz",
+                matchJson("NA1_unmapped", 123456L, 1_735_689_600_000L,
+                        "15.7.2+build", "GameComplete",
+                        participantJson(1, "player-puuid", "PlayerName", "TAG")));
+
+        DataDragonDataset dataDragon = new DataDragonDataset();
+        dataDragon.registerPatchMetadata("15.1.1", Map.of("15.7.1+build",
+                new DataDragonDataset.PatchMapping("15.1.1", OptionalInt.of(1))));
+        GameVersion availableVersion = dataDragon.registerGameVersion("15.1.1");
+        dataDragon.registerChampionDefinition(availableVersion, 266,
+                new ChampionDefinition.Attributes(Optional.of("Aatrox"), Optional.of("Aatrox"),
+                        Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty()));
+        MatchDataset matches = new MatchDataset(dataDragon);
+
+        new MatchArchiveLoader().load(archiveDirectory, matches);
+        Match match = matches.findMatch("NA1_unmapped").orElseThrow();
+        Participant participant = match.findParticipant(1).orElseThrow();
+
+        assertTrue(match.dataDragonVersion().isEmpty());
+        assertTrue(participant.championDefinition().isEmpty());
     }
 
     @Test
@@ -384,7 +465,18 @@ public final class MatchArchiveLoaderTest {
                   "item3": 0,
                   "item4": 0,
                   "item5": 0,
-                  "item6": 3340
+                  "item6": 3340,
+                  "perks": {
+                    "statPerks": {"defense": 5001, "flex": 5008, "offense": 5005},
+                    "styles": [
+                      {"description": "primaryStyle", "style": 8100, "selections": [
+                        {"perk": 8112, "var1": 1, "var2": 2, "var3": 3}
+                      ]},
+                      {"description": "secondaryStyle", "style": 8300, "selections": [
+                        {"perk": 8347, "var1": -2, "var2": 0, "var3": 0}
+                      ]}
+                    ]
+                  }
                 }
                 """.formatted(participantId, puuid, gameName, tagline).strip();
     }
@@ -395,5 +487,10 @@ public final class MatchArchiveLoaderTest {
             gzip.write(json.getBytes(StandardCharsets.UTF_8));
         }
         return file;
+    }
+
+    private static ItemDefinition.Attributes itemAttributes(String name) {
+        return new ItemDefinition.Attributes(Optional.of(name), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 }

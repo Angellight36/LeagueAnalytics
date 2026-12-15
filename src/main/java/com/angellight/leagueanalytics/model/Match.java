@@ -51,13 +51,16 @@ public final class Match {
 
     private final String matchId;
     private final Metadata metadata;
+    private final DataDragonDataset dataDragonDataset;
+    private MatchTimeline timeline;
     private final Map<Integer, Participant> participantsById = new LinkedHashMap<>();
     private final Collection<Participant> participantView =
             Collections.unmodifiableCollection(participantsById.values());
 
-    Match(String matchId, Metadata metadata) {
+    Match(String matchId, Metadata metadata, DataDragonDataset dataDragonDataset) {
         this.matchId = Objects.requireNonNull(matchId, "matchId");
         this.metadata = Objects.requireNonNull(metadata, "metadata");
+        this.dataDragonDataset = dataDragonDataset;
     }
 
     public String matchId() {
@@ -89,6 +92,13 @@ public final class Match {
         return metadata.gameVersion();
     }
 
+    /** Returns the exact Data Dragon version resolved from the archived patch mapping, when available. */
+    public Optional<GameVersion> dataDragonVersion() {
+        return dataDragonDataset == null
+                ? Optional.empty()
+                : dataDragonDataset.resolveGameVersion(metadata.gameVersion());
+    }
+
     public String gameMode() {
         return metadata.gameMode();
     }
@@ -117,6 +127,11 @@ public final class Match {
         return metadata.tournamentCode();
     }
 
+    /** Returns the timeline registered for this match, when one was archived and loaded. */
+    public Optional<MatchTimeline> timeline() {
+        return Optional.ofNullable(timeline);
+    }
+
     /**
      * Returns an unmodifiable live view of this match's participants.
      *
@@ -140,6 +155,21 @@ public final class Match {
             throw new IllegalArgumentException("Participant references a different match.");
         }
         participantsById.put(participant.participantId(), participant);
+    }
+
+    boolean hasTimeline() {
+        return timeline != null;
+    }
+
+    void attachTimeline(MatchTimeline timeline) {
+        Objects.requireNonNull(timeline, "timeline");
+        if (timeline.match() != this) {
+            throw new IllegalArgumentException("Timeline references a different match.");
+        }
+        if (hasTimeline()) {
+            throw new IllegalArgumentException("A timeline is already registered for this match.");
+        }
+        this.timeline = timeline;
     }
 
     /** Uses the gameplay start time, then creation time, then end time as available. */
